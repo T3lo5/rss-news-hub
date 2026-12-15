@@ -35,7 +35,8 @@ function pwaServiceWorker() {
 
       const precache = [...assets].sort();
       const swPath = path.join(outDir, 'sw.js');
-      const template = await readFile(swPath, 'utf8');
+      const templatePath = path.resolve(import.meta.dirname, 'public/sw.js');
+      const template = await readFile(templatePath, 'utf8');
       const version = createHash('sha256')
         .update(`${precache.join('|')}\n${template}`)
         .digest('hex')
