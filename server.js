@@ -487,6 +487,7 @@ export async function handleRequest(req, res) {
             return sendJSON(res, 200, cached);
           }
 
+          const { newsRepository } = await import('./src/db/repositories/index.js');
           const page = await newsRepository.findPage({
             userId: req.user.id,
             limit,
