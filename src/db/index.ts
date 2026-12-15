@@ -11,6 +11,11 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 // Go up from src/db -> src -> project root -> data
 const DATA_DIR = resolve(__dirname, '..', '..', 'data');
 const MIGRATIONS_DIR = join(__dirname, 'migrations');
+const DB_PATH = join(DATA_DIR, 'rss-news-hub.db');
+
+export function getDbPath(): string {
+  return DB_PATH;
+}
 
 let dbInstance: ReturnType<typeof drizzle> | null = null;
 let customSqlite: Database.Database | null = null;
