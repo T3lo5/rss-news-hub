@@ -25,6 +25,17 @@ export class NewsHashRepository {
     return result.length > 0;
   }
 
+  async hasAny(hashes: string[]): Promise<Set<string>> {
+    const clean = [...new Set(hashes.filter(Boolean))];
+    if (clean.length === 0) return new Set();
+    await this.loadHashIndex();
+    const out = new Set<string>();
+    for (const h of clean) {
+      if (this.hashCache!.has(h)) out.add(h);
+    }
+    return out;
+  }
+
   async findByHash(hash: string): Promise<schema.NewsHash | undefined> {
     const result = await this.db
       .select()
