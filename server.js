@@ -85,7 +85,7 @@ import {
   getRetentionStatus,
   initBackup,
   initRetention,
-  runBackupNow,
+  runBackup as runBackupNow,
   startBackupJob,
 } from './services/retention.service.js';
 import {
