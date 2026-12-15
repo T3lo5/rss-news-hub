@@ -487,7 +487,7 @@ export async function handleRequest(req, res) {
             return sendJSON(res, 200, cached);
           }
 
-          const { items, total, hasMore } = await newsRepository.findPage({
+          const page = await newsRepository.findPage({
             userId: req.user.id,
             limit,
             offset,
@@ -496,14 +496,26 @@ export async function handleRequest(req, res) {
             sort,
             read,
           });
+          const items = page.results ?? page.items ?? [];
+          const total = page.total ?? 0;
+          const hasMore = typeof page.hasMore === 'boolean'
+            ? page.hasMore
+            : offset + items.length < total;
 
           const payload = {
             items,
+            results: items,
             total,
             limit,
             offset,
             hasMore,
             nextOffset: hasMore ? offset + limit : null,
+            counts: {
+              all: total,
+              unread: read === 'unread' ? total : undefined,
+              read: read === 'read' ? total : undefined,
+            },
+            sources: [],
           };
           cacheSet(cacheKey, payload, 15000);
           return sendJSON(res, 200, payload);

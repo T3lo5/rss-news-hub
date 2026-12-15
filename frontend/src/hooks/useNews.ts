@@ -132,11 +132,12 @@ export function useNews(userId?: string, filters: NewsFilters = {}) {
         const page = await api.fetchNews(params);
         if (seq !== requestSeq.current) return;
 
+        const items = (page as any).results ?? (page as any).items ?? [];
         setNews((prev) => {
-          if (isFirst) return page.results;
+          if (isFirst) return items;
           // A new item can shift the window between pages; drop duplicates.
           const seen = new Set(prev.map((item) => item.id));
-          return [...prev, ...page.results.filter((item) => !seen.has(item.id))];
+          return [...prev, ...items.filter((item: NewsItem) => !seen.has(item.id))];
         });
         setTotal(page.total);
         setCounts(page.counts);
@@ -147,7 +148,7 @@ export function useNews(userId?: string, filters: NewsFilters = {}) {
         if (isFirst && userIdRef.current) {
           // Best-effort: a quota/private-mode failure must not break the list.
           void saveNewsSnapshot(userIdRef.current, {
-            items: page.results,
+            items,
             total: page.total,
             counts: page.counts,
             sources: page.sources,
