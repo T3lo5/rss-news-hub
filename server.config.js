@@ -148,6 +148,15 @@ const email = {
 // News retention. Pruning is ON by default: an RSS hub accumulates a few
 // hundred items a week and the database only grows, so a fresh install should
 // clean after itself instead of needing an admin to remember the setting.
+// Lightweight SQLite backup (VACUUM INTO) with rotation. Safe on WAL.
+// Keeps N daily copies under data/backups/; runs at boot + every 24h.
+const backup = {
+  enabled: process.env.DB_BACKUP_ENABLED !== 'false',
+  dir: process.env.DB_BACKUP_DIR || join(DATA_DIR, 'backups'),
+  keepDays: Math.max(1, parseInt(process.env.DB_BACKUP_KEEP_DAYS || '7', 10)),
+  intervalMs: Math.max(60_000, parseInt(process.env.DB_BACKUP_INTERVAL_MS || String(24 * 60 * 60 * 1000), 10)),
+};
+
 // 0 still disables a rule, and whatever is saved on the admin Settings screen
 // (app_settings.retention) wins over these defaults at boot.
 const retention = {
@@ -175,5 +184,6 @@ export {
   PROFILE_FILE,
   RSS_FEEDS,
   retention,
+  backup,
   telegram,
 };

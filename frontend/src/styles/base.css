@@ -131,7 +131,27 @@ textarea {
   border-radius: var(--radius);
   padding: 9px 12px;
   transition: border-color var(--transition), box-shadow var(--transition), background var(--transition);
+  max-width: 100%;
+  min-width: 0;
+}
+
+input,
+textarea {
   width: 100%;
+}
+
+select {
+  width: auto;
+  max-width: 100%;
+}
+
+/* Em linhas flex (toolbar/filtros), selects não devem forçar largura cheia */
+.toolbar select,
+.filter-group select,
+.digest-controls select,
+.language-select-input {
+  width: auto;
+  max-width: 100%;
 }
 
 input:hover:not(:disabled),

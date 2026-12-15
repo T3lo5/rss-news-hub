@@ -245,6 +245,13 @@ export async function updateRetentionSettings(data = {}) {
   return buildRetentionConfig(next);
 }
 
+export function applyRetentionSettings() {
+  // Re-apply env+stored retention onto the live config (used at boot).
+  // Stored values were already merged by initSettings(); this keeps a single
+  // explicit hook for the server startup path.
+  Object.assign(retention, buildRetentionConfig({}));
+}
+
 export async function persistDigestSettings() {
   await writeArea('digest', getDigestConfig());
 }

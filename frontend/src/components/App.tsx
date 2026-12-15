@@ -145,6 +145,8 @@ function AppContent() {
   const [digestView, setDigestView] = useState(false);
   const [bookmarkedIds, setBookmarkedIds] = useState<Set<string>>(new Set());
   const [selectedNews, setSelectedNews] = useState<NewsItem | null>(null);
+
+  const [markingAllRead, setMarkingAllRead] = useState(false);
   const [readerItem, setReaderItem] = useState<NewsItem | null>(null);
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -207,6 +209,7 @@ function AppContent() {
     addNews,
     fetchRss,
     setRead,
+    markAllRead,
     fromCache,
     cachedAt,
   } = useNews(user?.id, {
@@ -477,6 +480,26 @@ function AppContent() {
     },
     [visibleNews, lastSelectedId]
   );
+
+  const handleMarkAllRead = useCallback(async () => {
+    if (!online) {
+      setStatus({ message: t('pwa.offlineReadOnly'), type: 'error' });
+      setTimeout(() => setStatus(null), 3000);
+      return;
+    }
+    setMarkingAllRead(true);
+    try {
+      await markAllRead();
+      setStatus({ message: t('toolbar.markAllReadDone'), type: 'success' });
+      setTimeout(() => setStatus(null), 2500);
+    } catch (err) {
+      console.error('Error marking all read:', err);
+      setStatus({ message: t('toolbar.markAllReadError'), type: 'error' });
+      setTimeout(() => setStatus(null), 4000);
+    } finally {
+      setMarkingAllRead(false);
+    }
+  }, [online, markAllRead, t]);
 
   const handleBookmarkToggle = useCallback(
     async (newsId: string, nextBookmarked?: boolean) => {
@@ -753,6 +776,8 @@ function AppContent() {
             onExport={handleExport}
             readFilter={readFilter}
             onReadFilterChange={setReadFilter}
+            onMarkAllRead={handleMarkAllRead}
+            markingAllRead={markingAllRead}
             unreadCount={unreadCount}
             readCount={readCount}
             onSavedSearchesClick={() => setShowSavedSearches(true)}

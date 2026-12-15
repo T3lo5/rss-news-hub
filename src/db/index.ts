@@ -88,9 +88,13 @@ export function getDb() {
 
   const sqlite = new Database(dbPath);
 
-  // Enable WAL mode for better concurrent access
+  // WAL + sane defaults for small/free VMs (better read concurrency, fewer SQLITE_BUSY).
   sqlite.pragma('journal_mode = WAL');
+  sqlite.pragma('synchronous = NORMAL');
+  sqlite.pragma('busy_timeout = 5000');
   sqlite.pragma('foreign_keys = ON');
+  sqlite.pragma('temp_store = MEMORY');
+  sqlite.pragma('cache_size = -8192');
 
   const db = drizzle(sqlite, { schema });
 

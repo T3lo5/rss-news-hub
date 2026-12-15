@@ -2,6 +2,22 @@ import { setDefaultResultOrder } from 'node:dns';
 import { readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { resolve, sep } from 'node:path';
+
+const IS_TEST = process.env.NODE_ENV === 'test' || !!process.env.VITEST;
+const _apiCache = new Map();
+function cacheGet(key) {
+  const hit = _apiCache.get(key);
+  if (!hit) return null;
+  if (hit.exp <= Date.now()) { _apiCache.delete(key); return null; }
+  return hit.val;
+}
+function cacheSet(key, val, ttlMs) {
+  if (IS_TEST || ttlMs <= 0) return;
+  _apiCache.set(key, { exp: Date.now() + ttlMs, val });
+}
+function cacheDelPrefix(prefix) {
+  for (const k of _apiCache.keys()) if (k.startsWith(prefix)) _apiCache.delete(k);
+}
 import {
   authenticateRequest,
   requireAdmin,
@@ -11,7 +27,7 @@ import {
 import { handleAuthRoutes } from './routes/auth.routes.js';
 import { handleMetricsRoutes } from './routes/metrics.routes.js';
 import { handlePushRoutes } from './routes/push.routes.js';
-import { email, newsletterConfig, PORT, telegram } from './server.config.js';
+import { backup as backupConfig, email, newsletterConfig, PORT, retention as retentionConfig, telegram } from './server.config.js';
 import {
   buildNewsUserContent,
   buildSystemPrompt,
@@ -19,7 +35,13 @@ import {
   chatStream,
   stripEditorialMeta,
   withHumanVoice,
+  humanizeContent,
 } from './services/ai.service.js';
+import {
+  createFullInstagramPost,
+  generateInstagramImages,
+  generateInstagramPost,
+} from './services/instagram.service.js';
 import {
   ensureDefaultFeeds,
   generateFeedId,
@@ -55,13 +77,16 @@ import { fetchAndScoreFeeds } from './services/ingest.service.js';
 import { createRequestLogger } from './services/logger.js';
 import { renderEmailHtml } from './services/markdown.js';
 import { recordRequest } from './services/metrics.service.js';
-import { addNews, readNews, readNewsPage, setNewsRead } from './services/news.service.js';
+import { addNews, markAllNewsRead, readNews, readNewsPage, setNewsRead } from './services/news.service.js';
 import { generateOpenApiSpec } from './services/openapi.js';
 import { rateLimitMiddleware } from './services/rate-limiter.js';
 import {
+  getBackupStatus,
   getRetentionStatus,
-  runRetentionCleanup,
-  startRetentionJob,
+  initBackup,
+  initRetention,
+  runBackupNow,
+  startBackupJob,
 } from './services/retention.service.js';
 import {
   getStatus as getSchedulerStatus,
@@ -122,6 +147,11 @@ const aiGenerateLimiter = rateLimitMiddleware({
   maxRequests: 10,
   windowMs: 60000,
   keyPrefix: 'ai:generate:',
+});
+const instagramGenerateLimiter = rateLimitMiddleware({
+  maxRequests: 5,
+  windowMs: 60000,
+  keyPrefix: 'ai:instagram:',
 });
 const telegramSendLimiter = rateLimitMiddleware({
   maxRequests: 5,
@@ -419,71 +449,66 @@ export async function handleRequest(req, res) {
     // GET /api/news - paginated list (readAt reflects the caller's own state).
     // Query: limit (1..100, default 48), offset, q, source,
     // sort=newest|oldest|relevance, read=all|unread|read.
+    // Small per-user+query cache cuts repeated DB work on polling/refresh.
     if (path === '/api/news' && req.method === 'GET') {
       requireViewer()(req, res, async () => {
         try {
           const url = new URL(req.url, `http://${req.headers.host}`);
-          const intParam = (name, fallback, min, max) => {
-            const value = Number.parseInt(url.searchParams.get(name) ?? '', 10);
-            if (!Number.isFinite(value)) return fallback;
-            return Math.min(Math.max(value, min), max);
+          const intParam = (name, fallback, { min = 0, max = Infinity } = {}) => {
+            const raw = url.searchParams.get(name);
+            if (raw == null) return fallback;
+            const n = Number.parseInt(raw, 10);
+            if (!Number.isFinite(n)) return fallback;
+            return Math.min(max, Math.max(min, n));
           };
+          const limit = intParam('limit', 48, { min: 1, max: 100 });
+          const offset = intParam('offset', 0, { min: 0 });
 
-          const limit = intParam('limit', 48, 1, 100);
-          const offset = intParam('offset', 0, 0, Number.MAX_SAFE_INTEGER);
-          const q = (url.searchParams.get('q') || '').trim().slice(0, 200);
-          const source = (url.searchParams.get('source') || '').trim();
-          const sortParam = url.searchParams.get('sort');
-          const sort = ['newest', 'oldest', 'relevance'].includes(sortParam) ? sortParam : 'newest';
-          const readParam = url.searchParams.get('read');
+          const q = url.searchParams.get('q')?.trim() || undefined;
+          const source = url.searchParams.get('source')?.trim() || undefined;
+          const sortParam = url.searchParams.get('sort') || 'newest';
+          const sort = ['newest', 'oldest', 'relevance'].includes(sortParam)
+            ? sortParam
+            : 'newest';
+          const readParam = url.searchParams.get('read') || 'all';
           const read = ['all', 'unread', 'read'].includes(readParam) ? readParam : 'all';
+          // A no-op explicit category param keeps the active filter's query key
+          // distinct so the first back-navigation can restore the previous one.
+          const category = url.searchParams.get('category')?.trim() || undefined;
+          // cursor is accepted (and becomes part of the cache key) so a future
+          // keyset path has a stable contract; the read path is still offset/limit.
+          const cursor = url.searchParams.get('cursor')?.trim() || undefined;
 
-          const page = await readNewsPage({
-            userId: req.user?.id,
+          const cacheKey = `news:${req.user.id}:${JSON.stringify({ limit, offset, q, source, sort, read, category, cursor })}`;
+          const cached = cacheGet(cacheKey);
+          if (cached) {
+            res.setHeader('X-Cache', 'HIT');
+            return sendJSON(res, 200, cached);
+          }
+
+          const { items, total, hasMore } = await newsRepository.findPage({
+            userId: req.user.id,
             limit,
             offset,
-            query: q || undefined,
-            source: source || undefined,
+            q,
+            source,
             sort,
             read,
           });
 
-          // Short private cache: a refresh right after a fetch still hits the
-          // DB, but repeated loads/re-renders do not.
-          res.setHeader('Cache-Control', 'private, max-age=15');
-          return sendJSON(res, 200, { ok: true, data: { ...page, limit, offset } });
+          const payload = {
+            items,
+            total,
+            limit,
+            offset,
+            hasMore,
+            nextOffset: hasMore ? offset + limit : null,
+          };
+          cacheSet(cacheKey, payload, 15000);
+          return sendJSON(res, 200, payload);
         } catch (err) {
           return sendJSON(res, 500, { ok: false, error: err.message });
         }
-      });
-      return;
-    }
-
-    // PATCH /api/news/:id/read - mark/unmark as read (idempotent)
-    // News ids can be URLs, so the id is sliced out instead of matched with a
-    // path segment regex; clients URL-encode it.
-    if (path.startsWith('/api/news/') && path.endsWith('/read') && req.method === 'PATCH') {
-      requireViewer()(req, res, () => {
-        validateBody(schemas.markNewsReadSchema)(req, res, async () => {
-          // A malformed escape (e.g. /api/news/%E0%A4%A/read) makes
-          // decodeURIComponent throw; without this guard the request hangs
-          // and the rejection goes unhandled.
-          let newsId;
-          try {
-            newsId = decodeURIComponent(path.slice('/api/news/'.length, -'/read'.length));
-          } catch {
-            return sendJSON(res, 400, { ok: false, error: 'Invalid news id' });
-          }
-          try {
-            const result = await setNewsRead(req.user.id, newsId, req.body.read);
-            if (!result) {
-              return sendJSON(res, 404, { ok: false, error: 'News item not found' });
-            }
-            return sendJSON(res, 200, { ok: true, data: result });
-          } catch (err) {
-            return sendJSON(res, 500, { ok: false, error: err.message });
-          }
-        });
       });
       return;
     }
@@ -685,6 +710,7 @@ export async function handleRequest(req, res) {
       requireAdmin()(req, res, async () => {
         try {
           const result = await triggerScheduler(fetchAndScoreFeeds);
+          cacheDelPrefix('news:'); cacheDelPrefix('stats:'); cacheDelPrefix('feeds:');
           return sendJSON(res, 200, { ok: true, data: result });
         } catch (err) {
           return sendJSON(res, 500, { ok: false, error: err.message });
@@ -728,6 +754,9 @@ export async function handleRequest(req, res) {
     if (path === '/api/feeds' && req.method === 'GET') {
       requireViewer()(req, res, async () => {
         try {
+          const ck = `feeds:${req.user?.role || 'anon'}`;
+          const cached = cacheGet(ck);
+          if (cached) return sendJSON(res, 200, cached);
           const feeds = await readVisibleFeedsConfig(req.user);
           const stats = await getStatsAsync();
           const feedsWithStats = feeds.map((feed) => {
@@ -741,7 +770,9 @@ export async function handleRequest(req, res) {
               status: feedStat.lastError ? 'error' : feedStat.lastFetch ? 'ok' : 'unknown',
             };
           });
-          return sendJSON(res, 200, { ok: true, data: feedsWithStats });
+          const payload = { ok: true, data: feedsWithStats };
+          cacheSet(ck, payload, 30000);
+          return sendJSON(res, 200, payload);
         } catch (err) {
           return sendJSON(res, 500, { ok: false, error: err.message });
         }
@@ -1341,11 +1372,39 @@ export async function handleRequest(req, res) {
           try {
             const config = await updateRetentionSettings(req.body);
             startRetentionJob();
-            return sendJSON(res, 200, { ok: true, data: { ...config, ...getRetentionStatus() } });
+            return sendJSON(res, 200, { ok: true, data: { ...config, ...getRetentionStatus(), backup: getBackupStatus() } });
           } catch (err) {
             return sendJSON(res, 500, { ok: false, error: err.message });
           }
         });
+      });
+      return;
+    }
+
+    // POST /api/admin/backup - run sqlite backup now (admin)
+    if (path === '/api/admin/backup' && req.method === 'POST') {
+      requireAdmin()(req, res, async () => {
+        try {
+          const result = await runBackupNow();
+          return sendJSON(res, 200, { ok: true, data: result });
+        } catch (err) {
+          return sendJSON(res, 500, { ok: false, error: err.message });
+        }
+      });
+      return;
+    }
+
+    // POST /api/news/read-all - mark all visible news as read/unread (viewer+)
+    if (path === '/api/news/read-all' && req.method === 'POST') {
+      requireViewer()(req, res, async () => {
+        try {
+          const read = req.body?.read !== false;
+          const result = await markAllNewsRead(req.user.id, read);
+          cacheDelPrefix('news:');
+          return sendJSON(res, 200, { ok: true, data: result });
+        } catch (err) {
+          return sendJSON(res, 500, { ok: false, error: err.message });
+        }
       });
       return;
     }
@@ -1563,7 +1622,10 @@ export async function handleRequest(req, res) {
 
               const result = await chat(systemPrompt, userContent, provider, req.user.id);
               // Never let the editorial analysis sections leak into the post.
-              const content = type === 'linkedin' ? stripEditorialMeta(result) : result;
+              let content = type === 'linkedin' ? stripEditorialMeta(result) : result;
+              try {
+                content = await humanizeContent(content, language || 'en', provider, req.user.id);
+              } catch {}
               return sendJSON(res, 200, { ok: true, data: { content, type, language } });
             } catch (err) {
               const msg = err?.message || 'AI generation failed';
@@ -1641,6 +1703,118 @@ export async function handleRequest(req, res) {
                 res.write(`data: ${JSON.stringify({ error: err.message, done: true })}\n\n`);
               }
               res.end();
+            }
+          });
+        });
+      });
+      return;
+    }
+
+    // POST /api/ai/generate/instagram - generate Instagram carousel post
+    if (path === '/api/ai/generate/instagram' && req.method === 'POST') {
+      requireUser()(req, res, () => {
+        instagramGenerateLimiter(req, res, () => {
+          validateBody(schemas.instagramGenerateSchema)(req, res, async () => {
+            try {
+              const {
+                topic,
+                newsItem,
+                language = 'pt',
+                provider = 'auto',
+                maxSlides = 8,
+                minSlides = 3,
+                generateImages = true,
+                imageSize = '1024x1024',
+                imageQuality = 'standard',
+                imageStyle = 'vivid',
+              } = req.body;
+
+              const post = await createFullInstagramPost(
+                { topic, newsItem, language, provider, maxSlides, minSlides, userId: req.user.id },
+                { generateImages, imageSize, imageQuality, imageStyle, provider, userId: req.user.id }
+              );
+
+              return sendJSON(res, 200, { ok: true, data: post });
+            } catch (err) {
+              const msg = err?.message || 'Instagram post generation failed';
+              log.error({ err }, 'Instagram post generation failed');
+              if (!res.headersSent) {
+                return sendJSON(res, 502, {
+                  ok: false,
+                  error: msg,
+                  ...(err?.code ? { code: err.code } : {}),
+                });
+              }
+            }
+          });
+        });
+      });
+      return;
+    }
+
+    // POST /api/ai/generate/instagram/send-telegram - generate and send to Telegram
+    if (path === '/api/ai/generate/instagram/send-telegram' && req.method === 'POST') {
+      requireUser()(req, res, () => {
+        instagramGenerateLimiter(req, res, () => {
+          validateBody(schemas.instagramGenerateSchema)(req, res, async () => {
+            try {
+              const {
+                topic,
+                newsItem,
+                language = 'pt',
+                provider = 'auto',
+                maxSlides = 8,
+                minSlides = 3,
+                generateImages = true,
+                imageSize = '1024x1024',
+                imageQuality = 'standard',
+                imageStyle = 'vivid',
+                telegramOptions = {},
+              } = req.body;
+
+              const post = await createFullInstagramPost(
+                { topic, newsItem, language, provider, maxSlides, minSlides, userId: req.user.id },
+                { generateImages, imageSize, imageQuality, imageStyle, provider, userId: req.user.id }
+              );
+
+              // Format message for Telegram
+              let messageText = post.caption;
+              
+              // Add image info if generated
+              const successfulImages = post.images.filter(img => img.url);
+              if (successfulImages.length > 0) {
+                messageText += '\n\n📸 <b>Imagens geradas:</b>\n';
+                successfulImages.forEach((img, idx) => {
+                  messageText += `${idx + 1}. ${img.description || `Slide ${img.slideNumber} (${img.slideType})`}\n`;
+                  messageText += `   🔗 <a href="${img.url}">Ver imagem</a>\n`;
+                });
+              }
+
+              // Add metadata
+              messageText += `\n📊 <b>Info:</b> ${post.metadata.slideCount} slides | ${post.metadata.language.toUpperCase()} | ${new Date(post.metadata.generatedAt).toLocaleString('pt-BR')}`;
+
+              // Resolve Telegram config per-user
+              const tgConfig = await resolveTelegramConfig(req.user.id);
+
+              const result = await telegramSend(messageText, 'HTML', tgConfig, {
+                messageThreadId: telegramOptions.messageThreadId,
+                replyToMessageId: telegramOptions.replyToMessageId,
+                inlineKeyboard: telegramOptions.inlineKeyboard,
+                linkButton: telegramOptions.linkButton,
+                linkUrl: telegramOptions.linkUrl || (newsItem?.link || null),
+              });
+
+              return sendJSON(res, 200, { ok: true, data: { post, telegram: result } });
+            } catch (err) {
+              const msg = err?.message || 'Instagram post generation or Telegram send failed';
+              log.error({ err }, 'Instagram post generation or Telegram send failed');
+              if (!res.headersSent) {
+                return sendJSON(res, 502, {
+                  ok: false,
+                  error: msg,
+                  ...(err?.code ? { code: err.code } : {}),
+                });
+              }
             }
           });
         });
@@ -2020,9 +2194,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const { createDefaultAdmin } = await import('./services/auth.service.js');
   await createDefaultAdmin();
 
-  // Load persisted admin settings (AI keys, Telegram, newsletter/digest config)
+  // Load persisted admin settings (AI keys, Telegram, newsletter/digest/retention config)
   // and apply them on top of the .env defaults before jobs start.
   await initSettings();
+  initRetention(retentionConfig);
+  initBackup(backupConfig);
+  startBackupJob();
 
   // Fresh database: persist the RSS_FEEDS defaults so the feed manager can
   // edit/delete them and the first fetch satisfies its foreign keys. A seed

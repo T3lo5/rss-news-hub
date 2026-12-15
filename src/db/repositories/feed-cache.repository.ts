@@ -15,24 +15,24 @@ export class FeedCacheRepository {
     return result[0];
   }
 
-  async set(feedId: string, etag: string | null, lastModified: string | null): Promise<void> {
+  async set(
+    feedId: string,
+    etag: string | null,
+    lastModified: string | null,
+    contentHash?: string | null
+  ): Promise<void> {
+    const patch: any = {
+      etag,
+      lastModified,
+      updatedAt: sql`(strftime('%s', 'now') * 1000)`,
+    };
+    if (contentHash !== undefined) patch.contentHash = contentHash;
     const existing = await this.get(feedId);
     if (existing) {
-      await this.db
-        .update(schema.feedCache)
-        .set({
-          etag,
-          lastModified,
-          updatedAt: sql`(strftime('%s', 'now') * 1000)`,
-        })
-        .where(eq(schema.feedCache.feedId, feedId));
-    } else {
-      await this.db.insert(schema.feedCache).values({
-        feedId,
-        etag,
-        lastModified,
-      });
+      await this.db.update(schema.feedCache).set(patch).where(eq(schema.feedCache.feedId, feedId));
+      return;
     }
+    await this.db.insert(schema.feedCache).values({ feedId, etag, lastModified, contentHash: contentHash ?? null });
   }
 
   async clear(feedId: string): Promise<void> {

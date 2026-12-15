@@ -8,6 +8,8 @@ import type {
   ChatOptions,
   PluginConfig,
   PluginManifest,
+  ImageGenerationOptions,
+  GeneratedImage,
 } from '../types.js';
 
 export abstract class BaseAIProviderPlugin implements AIProviderPlugin {
@@ -17,6 +19,8 @@ export abstract class BaseAIProviderPlugin implements AIProviderPlugin {
   abstract chat(messages: ChatMessage[], options: ChatOptions): Promise<string>;
   abstract stream(messages: ChatMessage[], options: ChatOptions): AsyncIterable<string>;
   abstract listModels(): Promise<string[]>;
+  abstract generateImage?(options: ImageGenerationOptions): Promise<GeneratedImage[]>;
+  abstract listImageModels?(): Promise<string[]>;
 
   async init(config: PluginConfig): Promise<void> {
     this.config = config;

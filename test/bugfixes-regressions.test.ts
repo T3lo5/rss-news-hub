@@ -126,7 +126,7 @@ describe('Regressions: AI generation with a custom template', () => {
     const originalFetch = globalThis.fetch;
     let captured: any = null;
     globalThis.fetch = (async (_url: any, init: any) => {
-      captured = JSON.parse(init.body);
+      if (!captured) captured = JSON.parse(init.body);
       return {
         ok: true,
         json: async () => ({ choices: [{ message: { content: 'texto gerado' } }] }),

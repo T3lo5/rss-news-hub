@@ -317,6 +317,12 @@ export function useNews(userId?: string, filters: NewsFilters = {}) {
     [matchesReadFilter, online]
   );
 
+  const markAllRead = useCallback(async () => {
+    await api.markAllNewsRead();
+    bumpNewsCacheRevision();
+    await fetchNews();
+  }, [fetchNews]);
+
   return {
     news,
     loading,
@@ -332,6 +338,7 @@ export function useNews(userId?: string, filters: NewsFilters = {}) {
     fetchRss,
     fetchingRss,
     setRead,
+    markAllRead,
     /** True while the list comes from the offline snapshot (read-only). */
     fromCache,
     /** Epoch ms of the cached snapshot, when `fromCache` is true. */

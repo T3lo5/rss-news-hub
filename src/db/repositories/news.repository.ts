@@ -54,6 +54,11 @@ export class NewsRepository {
     return query;
   }
 
+  async findAllIds(): Promise<string[]> {
+    const rows = await this.db.select({ id: schema.newsItems.id }).from(schema.newsItems);
+    return rows.map((r) => r.id);
+  }
+
   /**
    * Paginated list for `GET /api/news`.
    *
@@ -350,6 +355,17 @@ export class NewsRepository {
       .limit(maxItems);
 
     return results.map((row) => ({ ...row, readAt: row.readAt ?? null }));
+  }
+
+  /** Mark all items as read for a user (skips already-read). Returns count. */
+  async markAllRead(userId: string): Promise<number> {
+    const now = sql`(strftime('%s', 'now') * 1000)`;
+    const result = await this.db.run(sql`
+      INSERT OR IGNORE INTO news_reads (user_id, news_id, read_at)
+      SELECT ${userId}, id, ${now} FROM news_items
+      WHERE id NOT IN (SELECT news_id FROM news_reads WHERE user_id = ${userId})
+    `);
+    return Number((result as any).changes ?? 0);
   }
 }
 

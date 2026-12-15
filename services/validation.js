@@ -36,6 +36,22 @@ export const generateContentSchema = z.object({
   templateVariables: z.record(z.string()).optional(),
 });
 
+export const instagramGenerateSchema = z.object({
+  topic: z.string().min(1).max(500).optional(),
+  newsItem: NewsItemSchema.optional(),
+  language: z.enum(['en', 'pt']).optional(),
+  provider: z.enum(['auto', 'sensenova', 'deepseek', 'openai']).optional(),
+  maxSlides: z.number().int().min(3).max(10).optional(),
+  minSlides: z.number().int().min(1).max(8).optional(),
+  generateImages: z.boolean().optional(),
+  imageSize: z.enum(['512x512', '768x768', '1024x1024', '1024x1536', '1536x1024']).optional(),
+  imageQuality: z.enum(['standard', 'hd']).optional(),
+  imageStyle: z.enum(['vivid', 'natural']).optional(),
+}).refine(data => data.topic || data.newsItem, {
+  message: 'Either topic or newsItem is required',
+  path: ['topic'],
+});
+
 export const telegramSendSchema = z.object({
   text: z.string().min(1).max(100000),
   parseMode: z.enum(['Markdown', 'HTML', 'MarkdownV2']).optional(),
@@ -288,6 +304,7 @@ export const schemas = {
   addNewsSchema,
   markNewsReadSchema,
   generateContentSchema,
+  instagramGenerateSchema,
   telegramSendSchema,
   telegramScheduleSchema,
   updateFeedSchema,

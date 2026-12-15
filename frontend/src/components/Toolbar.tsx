@@ -14,6 +14,7 @@ import {
   Search,
   Target,
   X,
+  CheckCheck,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
@@ -39,6 +40,8 @@ interface ToolbarProps {
   onSourceFilterChange: (source: string) => void;
   onSortChange: (order: 'newest' | 'oldest' | 'relevance') => void;
   onReadFilterChange: (value: ReadFilter) => void;
+  onMarkAllRead?: () => void;
+  markingAllRead?: boolean;
   onSavedSearchApply: (search: SavedSearch) => void;
   pinnedSearches: SavedSearch[];
   onSavedSearchesClick: () => void;
@@ -75,6 +78,8 @@ export function Toolbar({
   onSourceFilterChange,
   onSortChange,
   onReadFilterChange,
+  onMarkAllRead,
+  markingAllRead,
   onSavedSearchApply,
   pinnedSearches,
   onSavedSearchesClick,
@@ -304,6 +309,18 @@ export function Toolbar({
             )}
           </button>
         ))}
+        {onMarkAllRead && unreadCount > 0 && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={onMarkAllRead}
+            disabled={markingAllRead}
+            title={t('toolbar.markAllRead')}
+          >
+            <CheckCheck size={14} aria-hidden="true" />
+            <span>{t('toolbar.markAllRead')}</span>
+          </button>
+        )}
       </div>
 
       <div className="filter-group">

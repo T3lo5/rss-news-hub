@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { getDb, schema } from '../index.js';
 
 /**
@@ -20,6 +20,16 @@ export class NewsReadRepository {
       .where(eq(schema.newsReads.userId, userId));
 
     return new Map(rows.map((row) => [row.newsId, row.readAt]));
+  }
+
+  /** Marca tudo como lido para o usuário. Idempotente; preserva read_at existente. */
+  async markAllRead(userId: string): Promise<number> {
+    const result = await this.db.run(sql`
+      INSERT INTO news_reads (user_id, news_id)
+      SELECT ${userId}, id FROM news_items
+      WHERE id NOT IN (SELECT news_id FROM news_reads WHERE user_id = ${userId})
+    `);
+    return result.changes ?? 0;
   }
 
   /** Idempotente: devolve o `read_at` efetivo, ou null quando desmarcada. */

@@ -62,6 +62,15 @@ export class NewsHashRepository {
     await this.db.delete(schema.newsHashes);
     this.hashCache = null;
   }
+
+  async pruneOrphans(): Promise<number> {
+    const result = await this.db.run(sql`
+      DELETE FROM news_hashes
+      WHERE news_id NOT IN (SELECT id FROM news_items)
+    `);
+    this.hashCache = null;
+    return result.changes;
+  }
 }
 
 export const newsHashRepository = new NewsHashRepository();

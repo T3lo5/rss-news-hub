@@ -42,8 +42,9 @@ async function fetchFeed(feed, options = {}) {
     });
     clearTimeout(timeout);
 
+    // 304: feed unchanged. Reuse cached body; do not burn CPU parsing/bandwidth.
     if (res.status === 304) {
-      return '';
+      return { xml: '', notModified: true, cachedItems: parseCachedItems(cached) };
     }
 
     if (!res.ok) throw new Error(`HTTP ${res.status} for ${feedName}`);
@@ -57,14 +58,47 @@ async function fetchFeed(feed, options = {}) {
 
   const etag = res.headers.get('etag');
   const lastModified = res.headers.get('last-modified');
-
-  if (etag || lastModified) {
-    if (!bypassCache) {
-      await feedCacheRepository.set(feed.id, etag, lastModified);
-    }
+  if ((etag || lastModified) && !bypassCache) {
+    await feedCacheRepository.set(feed.id, etag, lastModified);
   }
 
-  return await res.text();
+  return { xml: await res.text(), notModified: false, cachedItems: [] };
+}
+
+function parseCachedItems(cached) {
+  if (!cached || !cached.contentHash) return [];
+  // contentHash stores a small JSON array of last parsed items for 304 reuse.
+  if (typeof cached.contentHash !== 'string' || !cached.contentHash.startsWith('[')) return [];
+  try {
+    const parsed = JSON.parse(cached.contentHash);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function rememberFeedItems(feedId, items) {
+  // Keep a tiny replay payload for 304 responses (bounded).
+  const slim = items.slice(0, 30).map((i) => ({
+    title: i.title,
+    link: i.link,
+    description: i.description,
+    date: i.date,
+    source: i.source,
+    category: i.category,
+  }));
+  try {
+    // Reuse contentHash column as compact payload carrier; no schema change needed.
+    const db = (await import('../src/db/index.js')).getDb();
+    const { schema } = await import('../src/db/index.js');
+    const { eq } = await import('drizzle-orm');
+    await db
+      .update(schema.feedCache)
+      .set({ contentHash: JSON.stringify(slim), updatedAt: Date.now() })
+      .where(eq(schema.feedCache.feedId, feedId));
+  } catch {
+    // best effort: cache metadata (etag/lastModified) already saved
+  }
 }
 
 async function fetchFeedByUrl(url, options = {}) {
@@ -92,11 +126,11 @@ function stripHtml(html) {
   return html
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/gs, '$1')
     .replace(/<[^>]*>/g, '')
-    .replace(/</g, '<')
-    .replace(/>/g, '>')
-    .replace(/&/g, '&')
-    .replace(/"/g, '"')
-    .replace(/'/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
     .replace(/&apos;/g, "'")
     .replace(/\s+/g, ' ')
     .trim();
@@ -115,91 +149,45 @@ function decodeEntities(str) {
     .replace(/&#60;/g, '<')
     .replace(/&#62;/g, '>')
     .replace(/&#34;/g, '"')
-    .replace(/'/g, "'")
-    .replace(/&/g, '&')
-    .replace(/</g, '<')
-    .replace(/>/g, '>')
-    .replace(/"/g, '"')
-    .replace(/'/g, "'")
-    .replace(/&apos;/g, "'")
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&ndash;/g, '–')
-    .replace(/&mdash;/g, '—')
-    .replace(/&hellip;/g, '...')
-    .replace(/&lsquo;/g, "'")
-    .replace(/&rsquo;/g, "'")
-    .replace(/&ldquo;/g, '"')
-    .replace(/&rdquo;/g, '"')
-    .replace(/&#(\d+);/g, (_, code) => {
-      const num = parseInt(code, 10);
-      return num >= 0 && num <= 0x10ffff ? String.fromCodePoint(num) : '';
-    })
-    .replace(/&(#x[0-9a-fA-F]+);/g, (_, code) => {
-      const num = parseInt(code.slice(1), 16);
-      return num >= 0 && num <= 0x10ffff ? String.fromCodePoint(num) : '';
-    });
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
 }
 
-function parseRSS(xml, sourceName) {
+function parseRSS(xml, source) {
   const items = [];
-  const itemRegex = /<item[^>]*>([\s\S]*?)<\/item>/gi;
-  const entryRegex = /<entry[^>]*>([\s\S]*?)<\/entry>/gi;
-
+  const itemRegex = /<(?:item|entry)[^>]*>([\s\S]*?)<\/(?:item|entry)>/gi;
   let match;
   let count = 0;
 
-  while ((match = itemRegex.exec(xml)) !== null && count < 5) {
+  while ((match = itemRegex.exec(xml)) !== null && count < 30) {
     const raw = match[1];
-    const title = extractTag(raw, 'title');
-    const link = extractAttr(raw, 'link', 'href') || extractTag(raw, 'link');
-    const guid = extractTag(raw, 'guid') || extractAttr(raw, 'guid', 'guid') || link;
-    const pubDate = extractTag(raw, 'pubDate') || extractTag(raw, 'published');
-    const description = extractTag(raw, 'description') || extractTag(raw, 'summary');
-    const content = extractTag(raw, 'content:encoded') || extractTag(raw, 'description') || '';
+    const title = decodeEntities(extractTag(raw, 'title'));
+    const link = extractTag(raw, 'link') || extractAttr(raw, 'link', 'href');
+    const pubDate = extractTag(raw, 'pubDate') || extractTag(raw, 'published') || extractTag(raw, 'updated');
+    const description = decodeEntities(stripHtml(extractTag(raw, 'description') || extractTag(raw, 'summary') || extractTag(raw, 'content')));
+    const sourceField = extractTag(raw, 'source') || source.name;
 
-    if (title && link) {
+    if (title && (link || title)) {
       items.push({
-        id: guid || link,
-        title: decodeEntities(title),
-        link: link.trim(),
-        source: sourceName,
-        pubDate: pubDate ? new Date(pubDate).toISOString() : new Date().toISOString(),
-        description: decodeEntities(stripHtml(description || title)).slice(0, 500),
-        content: decodeEntities(stripHtml(content || description || title)).slice(0, 2000),
+        title: title.substring(0, 500),
+        link: link || '',
+        description: description.substring(0, 2000),
+        date: pubDate ? new Date(pubDate).toISOString() : new Date().toISOString(),
+        source: sourceField,
+        category: source.category || 'General',
       });
+      count++;
     }
-    count++;
   }
-
-  while ((match = entryRegex.exec(xml)) !== null && count < 5) {
-    const raw = match[1];
-    const title = extractTag(raw, 'title');
-    const link = extractAttr(raw, 'link', 'href') || extractTag(raw, 'link');
-    const id = extractTag(raw, 'id') || link;
-    const published = extractTag(raw, 'published') || extractTag(raw, 'updated');
-    const summary = extractTag(raw, 'summary') || extractTag(raw, 'content');
-
-    if (title && link) {
-      items.push({
-        id: id || link,
-        title: decodeEntities(title),
-        link: link.trim(),
-        source: sourceName,
-        pubDate: published ? new Date(published).toISOString() : new Date().toISOString(),
-        description: decodeEntities(stripHtml(summary || title)).slice(0, 500),
-        content: decodeEntities(stripHtml(summary || title)).slice(0, 2000),
-      });
-    }
-    count++;
-  }
-
   return items;
 }
 
 async function fetchAllFeeds() {
   recordFetchStart();
-
-  // Load hash index for deduplication
   await newsHashRepository.loadHashIndex();
 
   const allNews = [];
@@ -207,57 +195,52 @@ async function fetchAllFeeds() {
   let totalItems = 0;
   let totalErrors = 0;
 
-  // Read existing news to track duplicates
-  const existingNews = await newsRepository.findAll();
-  const existingIds = new Set(existingNews.map((n) => n.id));
-
   // Fresh installs have no `feeds` rows yet; create them before the cache and
   // news inserts, which have FKs to feeds.id (see ensureDefaultFeeds).
   await ensureDefaultFeeds();
 
-  // Read feeds from database (falls back to RSS_FEEDS if DB is empty)
   const configuredFeeds = await readFeedsConfig();
   const feeds = configuredFeeds.filter((f) => f.enabled !== false);
 
   for (const feed of feeds) {
     const feedStartTime = Date.now();
     try {
-      const xml = await fetchFeed(feed);
+      const fetched = await withRetry(() => fetchFeed(feed), { retries: 2 });
       const latencyMs = Date.now() - feedStartTime;
-      const items = parseRSS(xml, feed.name);
-      const is304 = xml === '';
+      const is304 = fetched.notModified;
+      const items = is304 ? (fetched.cachedItems || []) : parseRSS(fetched.xml, feed);
+      if (!is304) await rememberFeedItems(feed.id, items);
 
-      // Track new vs duplicate items using hash index
       let itemsNew = 0;
       let itemsDuplicate = 0;
-      let _itemsSkipped = 0;
       const filteredItems = [];
-
-      // Track title hashes within this fetch cycle for cross-feed dedup
       const titleHashesSeen = new Set();
 
+      // Batch precheck hashes to avoid per-item DB lookups on obvious repeats.
+      const candidates = [];
       for (const item of items) {
+        const contentHash = titleHash(item.title);
         const urlHash = linkHash(item.link);
-        const titleSourceHash = titleHash(item.title, item.source);
+        candidates.push({ item, contentHash, urlHash });
+      }
+      const knownUrl = await newsHashRepository.hasAny(
+        candidates.map((c) => c.urlHash).filter(Boolean)
+      );
+      const knownTitle = await newsHashRepository.hasAny(
+        candidates.map((c) => c.contentHash).filter(Boolean)
+      );
 
-        // Check both existing news IDs, link hash index, and title+source hash
-        if (
-          existingIds.has(item.id) ||
-          (await newsHashRepository.exists(urlHash)) ||
-          titleHashesSeen.has(titleSourceHash)
-        ) {
+      for (const { item, contentHash, urlHash } of candidates) {
+        if ((urlHash && knownUrl.has(urlHash)) || knownTitle.has(contentHash) || titleHashesSeen.has(contentHash)) {
           itemsDuplicate++;
-          _itemsSkipped++;
-        } else {
-          itemsNew++;
-          existingIds.add(item.id);
-          await newsHashRepository.add(urlHash, item.id);
-          titleHashesSeen.add(titleSourceHash);
-          filteredItems.push(item);
+          continue;
         }
+        itemsNew++;
+        titleHashesSeen.add(contentHash);
+        filteredItems.push(item);
       }
 
-      results.push({ source: feed.name, count: filteredItems.length, error: null });
+      results.push({ source: feed.name, count: filteredItems.length, error: null, notModified: is304 });
       allNews.push(...filteredItems);
       totalItems += filteredItems.length;
       recordFeedResult(feed.name, {
@@ -271,45 +254,33 @@ async function fetchAllFeeds() {
     } catch (err) {
       const latencyMs = Date.now() - feedStartTime;
       if (isTransientNetworkError(err)) {
-        console.warn(
-          `Fetch error for ${feed.name}: ${err.message} (transient, will retry next cycle)`
-        );
+        console.warn(`Fetch error for ${feed.name}: ${err.message} (transient)`);
       } else {
-        console.error(`Fetch error for ${feed.name}:`, err);
-        console.error('Stack:', err.stack);
+        console.error(`Fetch error for ${feed.name}:`, err.message);
       }
       results.push({ source: feed.name, count: 0, error: err.message });
       totalErrors++;
-      recordFeedResult(feed.name, {
-        success: false,
-        error: err.message,
-        latencyMs,
-      });
+      recordFeedResult(feed.name, { success: false, error: err.message, latencyMs });
     }
   }
 
-  // Save all new items to database
+  // Save new articles to DB
   if (allNews.length > 0) {
-    // Map feed name to feed ID from database/config
-    const feedNameToId = new Map(feeds.map((f) => [f.name, f.id]));
     const newsItems = allNews.map((item) => ({
-      id: item.id,
+      id: Buffer.from(item.link || item.title).toString('base64url').substring(0, 32),
       title: item.title,
       link: item.link,
+      summary: item.description,
+      pubDate: new Date(item.date),
       source: item.source,
-      pubDate: new Date(item.pubDate),
-      description: item.description,
-      content: item.content,
-      feedId: feedNameToId.get(item.source) || item.source,
+      category: item.category,
+      relevanceScore: 50,
+      fetchedAt: new Date(),
     }));
-
-    // O índice FTS acompanha sozinho: a migração 0006 cria triggers de
-    // INSERT/UPDATE/DELETE em news_items que mantêm news_search em dia.
     await newsRepository.upsertMany(newsItems);
   }
 
   recordFetchResult({ total: totalItems, errors: totalErrors });
-
   return { total: allNews.length, results };
 }
 

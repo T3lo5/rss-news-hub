@@ -30,12 +30,30 @@ export interface Plugin {
   shutdown(): Promise<void>;
 }
 
+export interface ImageGenerationOptions {
+  prompt: string;
+  model?: string;
+  size?: '512x512' | '768x768' | '1024x1024' | '1024x1536' | '1536x1024';
+  n?: number;
+  responseFormat?: 'url' | 'b64_json';
+  quality?: 'standard' | 'hd';
+  style?: 'vivid' | 'natural';
+}
+
+export interface GeneratedImage {
+  url?: string;
+  b64_json?: string;
+  revisedPrompt?: string;
+}
+
 export interface AIProviderPlugin extends Plugin {
   manifest: PluginManifest & { type: 'ai-provider' };
   chat(messages: ChatMessage[], options: ChatOptions): Promise<string>;
   stream(messages: ChatMessage[], options: ChatOptions): AsyncIterable<string>;
   listModels(): Promise<string[]>;
   validateConfig(config: unknown): boolean;
+  generateImage?(options: ImageGenerationOptions): Promise<GeneratedImage[]>;
+  listImageModels?(): Promise<string[]>;
 }
 
 export interface FetcherPlugin extends Plugin {

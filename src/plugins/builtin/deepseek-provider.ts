@@ -129,6 +129,14 @@ export class DeepSeekProviderPlugin extends BaseAIProviderPlugin {
     return ['deepseek-chat', 'deepseek-coder'];
   }
 
+  async generateImage(): Promise<any[]> {
+    throw new Error('DeepSeek provider does not support image generation');
+  }
+
+  async listImageModels(): Promise<string[]> {
+    return [];
+  }
+
   async shutdown(): Promise<void> {
     // No client to clean up for fetch-based implementation
   }

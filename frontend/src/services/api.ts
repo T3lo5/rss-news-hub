@@ -239,6 +239,13 @@ export const api = {
     return data.data;
   },
 
+  /** Marks all visible news as read (server-side bulk). */
+  async markAllNewsRead(): Promise<{ marked: number }> {
+    const res = await fetchWithAuth('/api/news/read-all', { method: 'POST' });
+    const data = await handleResponse<{ ok: boolean; data: { marked: number } }>(res);
+    return data.data;
+  },
+
   async getMe(): Promise<{ id: string; email: string; name: string; role: string }> {
     const res = await fetchWithAuth('/api/auth/me');
     const data = await handleResponse<{

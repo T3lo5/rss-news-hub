@@ -92,6 +92,7 @@ export const feedCache = sqliteTable('feed_cache', {
     .references(() => feeds.id),
   etag: text('etag'),
   lastModified: text('last_modified'),
+  contentHash: text('content_hash'),
   updatedAt: integer('updated_at', { mode: 'timestamp_ms' })
     .notNull()
     .default(sql`(strftime('%s', 'now') * 1000)`),

@@ -56,7 +56,7 @@ export function pickProvider(preferred) {
 
 // Ordered list of every configured provider (SenseNova → DeepSeek → OpenAI),
 // used to fall back at runtime when one provider is unreachable.
-function listConfiguredProviders() {
+export function listConfiguredProviders() {
   const list = [];
   if (aiConfig.sensenova?.apiKey) {
     list.push({ name: 'sensenova', cfg: { ...aiConfig.sensenova, sdk: 'openai' } });

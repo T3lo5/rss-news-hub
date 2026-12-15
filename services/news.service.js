@@ -39,3 +39,9 @@ export async function setNewsRead(userId, newsId, read) {
   const readAt = await newsReadRepository.setRead(userId, newsId, read);
   return { id: newsId, read, readAt };
 }
+
+/** Mark all visible news as read for a user. Returns { marked }. */
+export async function markAllNewsRead(userId) {
+  const marked = await newsRepository.markAllRead(userId);
+  return { marked };
+}

@@ -3,7 +3,7 @@
  */
 
 import OpenAI from 'openai';
-import type { ChatMessage, ChatOptions, PluginManifest } from '../types.js';
+import type { ChatMessage, ChatOptions, PluginManifest, ImageGenerationOptions, GeneratedImage } from '../types.js';
 import { BaseAIProviderPlugin } from './ai-providers.js';
 
 export class OpenAIProviderPlugin extends BaseAIProviderPlugin {
@@ -13,7 +13,7 @@ export class OpenAIProviderPlugin extends BaseAIProviderPlugin {
     name: 'openai',
     version: '1.0.0',
     type: 'ai-provider',
-    description: 'OpenAI API provider (GPT-4, GPT-3.5, etc.)',
+    description: 'OpenAI API provider (GPT-4, GPT-3.5, DALL-E, etc.)',
     author: 'RSS News Hub Team',
     license: 'MIT',
     main: 'openai-provider.js',
@@ -24,6 +24,7 @@ export class OpenAIProviderPlugin extends BaseAIProviderPlugin {
         baseUrl: { type: 'string', format: 'url', default: 'https://api.openai.com' },
         model: { type: 'string', default: 'gpt-4o-mini' },
         organization: { type: 'string' },
+        imageModel: { type: 'string', default: 'dall-e-3' },
       },
       required: ['apiKey'],
     },
@@ -35,6 +36,7 @@ export class OpenAIProviderPlugin extends BaseAIProviderPlugin {
       apiKey: '',
       baseUrl: 'https://api.openai.com',
       model: 'gpt-4o-mini',
+      imageModel: 'dall-e-3',
     },
   };
 
@@ -89,6 +91,27 @@ export class OpenAIProviderPlugin extends BaseAIProviderPlugin {
 
     const models = await this.client.models.list();
     return models.data.map((m) => m.id).filter((id) => id.includes('gpt'));
+  }
+
+  async generateImage(options: ImageGenerationOptions): Promise<GeneratedImage[]> {
+    if (!this.client) throw new Error('OpenAI client not initialized');
+
+    const model = options.model || this.config.config.imageModel || 'dall-e-3';
+    const response = await this.client.images.generate({
+      model,
+      prompt: options.prompt,
+      n: options.n || 1,
+      size: options.size || '1024x1024',
+      response_format: options.responseFormat || 'url',
+      quality: options.quality || 'standard',
+      style: options.style || 'vivid',
+    });
+
+    return response.data || [];
+  }
+
+  async listImageModels(): Promise<string[]> {
+    return ['dall-e-3', 'dall-e-2'];
   }
 
   async shutdown(): Promise<void> {
