@@ -91,6 +91,7 @@ export function Toolbar({
   loadedCount,
   onSelectAll,
   onClearSelection,
+  onExport,
   onNewsletterClick,
   onTemplatesClick,
   onMetricsClick,
