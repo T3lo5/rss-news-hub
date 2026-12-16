@@ -492,7 +492,7 @@ export async function handleRequest(req, res) {
             userId: req.user.id,
             limit,
             offset,
-            q,
+            query: q,
             source,
             sort,
             read,
@@ -1448,6 +1448,25 @@ export async function handleRequest(req, res) {
         }
       });
       return;
+    }
+
+    // PATCH /api/news/:id/read - mark one news item read/unread (viewer+)
+    {
+      const m = path.match(/^\/api\/news\/([^/]+)\/read$/);
+      if (m && req.method === 'PATCH') {
+        requireViewer()(req, res, async () => {
+          try {
+            const newsId = decodeURIComponent(m[1]);
+            const read = req.body?.read !== false;
+            const result = await setNewsRead(req.user.id, newsId, read);
+            if (!result) return sendJSON(res, 404, { ok: false, error: 'Notícia não encontrada' });
+            return sendJSON(res, 200, { ok: true, data: result });
+          } catch (err) {
+            return sendJSON(res, 500, { ok: false, error: err.message });
+          }
+        });
+        return;
+      }
     }
 
     // POST /api/ai/test - quick provider connectivity check (admin)

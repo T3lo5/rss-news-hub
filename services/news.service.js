@@ -40,8 +40,12 @@ export async function setNewsRead(userId, newsId, read) {
   return { id: newsId, read, readAt };
 }
 
-/** Mark all visible news as read for a user. Returns { marked }. */
-export async function markAllNewsRead(userId) {
-  const marked = await newsRepository.markAllRead(userId);
+/** Mark all visible news as read/unread for a user. Returns { marked }. */
+export async function markAllNewsRead(userId, read = true) {
+  if (read) {
+    const marked = await newsRepository.markAllRead(userId);
+    return { marked };
+  }
+  const marked = await newsReadRepository.markAllUnread(userId);
   return { marked };
 }

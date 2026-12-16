@@ -32,6 +32,14 @@ export class NewsReadRepository {
     return result.changes ?? 0;
   }
 
+  /** Desmarca tudo (apaga estado de leitura do usuário). */
+  async markAllUnread(userId: string): Promise<number> {
+    const result = await this.db
+      .delete(schema.newsReads)
+      .where(eq(schema.newsReads.userId, userId));
+    return result.changes ?? 0;
+  }
+
   /** Idempotente: devolve o `read_at` efetivo, ou null quando desmarcada. */
   async setRead(userId: string, newsId: string, read: boolean): Promise<Date | null> {
     if (!read) {

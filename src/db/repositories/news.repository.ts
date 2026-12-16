@@ -26,6 +26,8 @@ export interface NewsPageOptions {
   limit: number;
   offset: number;
   query?: string;
+  /** Alias accepted from the API layer. */
+  q?: string;
   source?: string;
   sort?: NewsSortOrder;
   /** Caller's read state, applied on top of `query`/`source`. */
@@ -69,11 +71,11 @@ export class NewsRepository {
    * numbers), while `total` matches the requested read state.
    */
   async findPage(options: NewsPageOptions): Promise<NewsPageResult> {
-    const { limit, offset, query, source, sort = 'newest', read = 'all' } = options;
+    const { limit, offset, query, q, source, sort = 'newest', read = 'all' } = options;
     const userId = options.userId ?? '';
 
     const filters = [];
-    const needle = query?.trim();
+    const needle = (query ?? q)?.trim();
     if (needle) {
       const matchedIds = await searchNewsIds({ query: buildMatchQuery(needle) });
       if (matchedIds.length > 0) {
@@ -358,7 +360,13 @@ export class NewsRepository {
   }
 
   /** Mark all items as read for a user (skips already-read). Returns count. */
-  async markAllRead(userId: string): Promise<number> {
+  async markAllRead(userId: string, read = true): Promise<number> {
+    if (!read) {
+      const result = await this.db
+        .delete(schema.newsReads)
+        .where(eq(schema.newsReads.userId, userId));
+      return Number((result as any).changes ?? 0);
+    }
     const now = sql`(strftime('%s', 'now') * 1000)`;
     const result = await this.db.run(sql`
       INSERT OR IGNORE INTO news_reads (user_id, news_id, read_at)
