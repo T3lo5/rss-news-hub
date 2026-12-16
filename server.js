@@ -519,7 +519,7 @@ export async function handleRequest(req, res) {
             sources: [],
           };
           cacheSet(cacheKey, payload, 15000);
-          return sendJSON(res, 200, payload);
+          return sendJSON(res, 200, { ok: true, data: payload });
         } catch (err) {
           return sendJSON(res, 500, { ok: false, error: err.message });
         }
