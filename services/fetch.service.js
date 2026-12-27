@@ -274,7 +274,7 @@ async function fetchAllFeeds() {
       pubDate: new Date(item.date),
       source: item.source,
       category: item.category,
-      relevanceScore: 50,
+      relevanceScore: null,
       fetchedAt: new Date(),
     }));
     await newsRepository.upsertMany(newsItems);

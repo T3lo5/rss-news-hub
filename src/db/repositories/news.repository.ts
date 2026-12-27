@@ -233,7 +233,9 @@ export class NewsRepository {
     }
     // New items start unscored (NULL). findUnscored() only matches NULL,
     // so an explicit NULL here is required regardless of the column default.
-    return this.create({ relevanceScore: null, ...item });
+    // Never trust an incoming relevanceScore on insert (fetcher used to pass 50).
+    const { relevanceScore: _ignored, ...rest } = item;
+    return this.create({ ...rest, relevanceScore: null });
   }
 
   async upsertMany(items: schema.NewNewsItem[]): Promise<schema.NewsItem[]> {
