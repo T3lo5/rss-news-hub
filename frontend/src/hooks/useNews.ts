@@ -132,16 +132,20 @@ export function useNews(userId?: string, filters: NewsFilters = {}) {
         const page = await api.fetchNews(params);
         if (seq !== requestSeq.current) return;
 
-        const items = (page as any).results ?? (page as any).items ?? [];
+        const safePage = (page && typeof page === 'object') ? (page as any) : {};
+        const items = safePage.results ?? safePage.items ?? [];
+        const totalCount = typeof safePage.total === 'number' ? safePage.total : items.length;
+        const pageCounts = safePage.counts ?? { total: totalCount, unread: 0, read: 0 };
+        const pageSources = safePage.sources ?? [];
         setNews((prev) => {
           if (isFirst) return items;
           // A new item can shift the window between pages; drop duplicates.
           const seen = new Set(prev.map((item) => item.id));
           return [...prev, ...items.filter((item: NewsItem) => !seen.has(item.id))];
         });
-        setTotal(page.total);
-        setCounts(page.counts);
-        setSources(page.sources);
+        setTotal(totalCount);
+        setCounts(pageCounts);
+        setSources(pageSources);
         setFromCache(false);
         setCachedAt(null);
 
@@ -149,9 +153,9 @@ export function useNews(userId?: string, filters: NewsFilters = {}) {
           // Best-effort: a quota/private-mode failure must not break the list.
           void saveNewsSnapshot(userIdRef.current, {
             items,
-            total: page.total,
-            counts: page.counts,
-            sources: page.sources,
+            total: totalCount,
+            counts: pageCounts,
+            sources: pageSources,
           }).catch(() => {});
         }
       } catch (e) {

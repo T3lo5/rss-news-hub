@@ -112,7 +112,7 @@ export async function importOPML(fileBuffer) {
   const { readFeedsConfig, writeFeedsConfig, generateFeedId, validateFeedUrl } =
     await getConfigProvider();
   const existingFeeds = await readFeedsConfig();
-  const existingUrls = new Set(existingFeeds.map((f) => f.url.toLowerCase()));
+  const existingUrls = new Set(existingFeeds.map((f) => String(f.url || '').toLowerCase()));
 
   const results = {
     added: 0,
@@ -122,7 +122,7 @@ export async function importOPML(fileBuffer) {
 
   for (const feed of feeds) {
     try {
-      const urlLower = feed.url.toLowerCase();
+      const urlLower = String(feed.url || '').toLowerCase();
       if (existingUrls.has(urlLower)) {
         results.skipped++;
         results.errors.push(`Duplicate URL: ${feed.url}`);

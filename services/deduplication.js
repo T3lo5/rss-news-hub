@@ -2,8 +2,10 @@ import { createHash } from 'node:crypto';
 import { newsHashRepository } from '../src/db/repositories/index.js';
 
 function normalizeUrl(url) {
+  if (url == null || url === '') return '';
+  const raw = String(url);
   try {
-    const u = new URL(url);
+    const u = new URL(raw);
     const trackingParams = [
       'utm_source',
       'utm_medium',
@@ -62,12 +64,12 @@ function normalizeUrl(url) {
     return u.toString();
   } catch {
     // If URL parsing fails, return as-is (will still hash consistently)
-    return url.toLowerCase();
+    return raw.toLowerCase();
   }
 }
 
 function linkHash(url) {
-  const normalized = normalizeUrl(url);
+  const normalized = normalizeUrl(String(url || ''));
   return createHash('sha256').update(normalized).digest('hex').slice(0, 16);
 }
 
@@ -76,14 +78,14 @@ function linkHash(url) {
  * Normalizes title: lowercase, trim, collapse whitespace, remove punctuation.
  * Combines with source to avoid false positives on generic titles.
  */
-function titleHash(title, source) {
-  const normalizedTitle = title
+function titleHash(title, source = '') {
+  const normalizedTitle = String(title || '')
     .toLowerCase()
     .trim()
     .replace(/[^\p{L}\p{N}\s]/gu, '') // Remove punctuation (Unicode-aware)
     .replace(/\s+/g, ' ') // Collapse whitespace
     .slice(0, 120); // Cap length
-  const input = `${normalizedTitle}|${source.toLowerCase().trim()}`;
+  const input = `${normalizedTitle}|${String(source || '').toLowerCase().trim()}`;
   return createHash('sha256').update(input).digest('hex').slice(0, 16);
 }
 

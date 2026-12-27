@@ -219,7 +219,7 @@ async function fetchAllFeeds() {
       // Batch precheck hashes to avoid per-item DB lookups on obvious repeats.
       const candidates = [];
       for (const item of items) {
-        const contentHash = titleHash(item.title);
+        const contentHash = titleHash(item.title, feed.name);
         const urlHash = linkHash(item.link);
         candidates.push({ item, contentHash, urlHash });
       }
